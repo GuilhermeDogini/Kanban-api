@@ -1,0 +1,24 @@
+# Postgres só para desenvolvimento local (porta 5434, para não colidir com outros projetos).
+# Em produção o banco é o Postgres do Railway (DATABASE_URL).
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: kanban-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: kanban
+      POSTGRES_PASSWORD: kanban
+      POSTGRES_DB: kanban
+    ports:
+      - "5434:5432"
+    volumes:
+      - kanban-pgdata:/var/lib/postgresql/data
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kanban -d kanban"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  kanban-pgdata:

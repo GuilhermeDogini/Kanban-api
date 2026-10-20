@@ -1,0 +1,395 @@
+// Modelo de dados do Kanban. Mudou algo aqui? `npm run db:migrate` na raiz.
+
+// CommonJS (o Nest compila para CJS) e imports sem extensão, para o JS compilado achar os arquivos.
+generator client {
+  provider               = "prisma-client"
+  output                 = "../src/generated/prisma"
+  moduleFormat           = "cjs"
+  runtime                = "nodejs"
+  generatedFileExtension = "ts"
+  importFileExtension    = ""
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// --------------------------------------------------------------- contas
+
+enum SystemRole {
+  admin
+  user
+}
+
+/// pending = convidado, ainda sem senha; disabled = não entra mais.
+enum UserStatus {
+  pending
+  active
+  disabled
+}
+
+model User {
+  id           String     @id @default(cuid())
+  /// null em contas importadas do quadro antigo que ainda não foram ativadas.
+  email        String?    @unique
+  name         String
+  passwordHash String?
+  systemRole   SystemRole @default(user)
+  status       UserStatus @default(pending)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  sessions    Session[]
+  apiTokens   ApiToken[]
+  activations ActivationToken[]        @relation("ActivationUser")
+  invitesSent ActivationToken[]        @relation("ActivationCreator")
+  memberships ProjectMember[]
+  assigned    Issue[]                  @relation("IssueAssignee")
+  reported    Issue[]                  @relation("IssueReporter")
+  comments    Comment[]
+  activities  Activity[]
+  attachments Attachment[]
+  oauthCodes   OauthAuthorizationCode[]
+  oauthAccess  OauthAccessToken[]
+  oauthRefresh OauthRefreshToken[]
+}
+
+/// Sessão do navegador: o cookie guarda o token; aqui fica só o hash.
+model Session {
+  id         String   @id @default(cuid())
+  userId     String
+  tokenHash  String   @unique
+  userAgent  String?
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+  expiresAt  DateTime
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// Token pessoal para a CLI e scripts (Authorization: Bearer).
+model ApiToken {
+  id         String    @id @default(cuid())
+  userId     String
+  name       String
+  prefix     String
+  tokenHash  String    @unique
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// Link de uso único para ativar a conta ou redefinir a senha.
+model ActivationToken {
+  id          String    @id @default(cuid())
+  userId      String
+  tokenHash   String    @unique
+  createdById String?
+  createdAt   DateTime  @default(now())
+  expiresAt   DateTime
+  usedAt      DateTime?
+  user        User      @relation("ActivationUser", fields: [userId], references: [id], onDelete: Cascade)
+  createdBy   User?     @relation("ActivationCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+}
+
+// -------------------------------------------------------------- projetos
+
+enum ProjectRole {
+  admin
+  member
+}
+
+model Project {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  name        String
+  description String   @default("")
+  /// Id da paleta de cores; null = tema padrão.
+  theme       String?
+  nextNumber  Int      @default(1)
+  createdAt   DateTime @default(now())
+
+  members ProjectMember[]
+  columns Column[]
+  issues  Issue[]
+  sprints Sprint[]
+}
+
+model ProjectMember {
+  projectId String
+  userId    String
+  role      ProjectRole @default(member)
+  createdAt DateTime    @default(now())
+  project   Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, userId])
+  @@index([userId])
+}
+
+enum Category {
+  todo
+  doing
+  done
+}
+
+model Column {
+  id        String   @id @default(cuid())
+  projectId String
+  name      String
+  category  Category
+  wipLimit  Int?
+  position  Int
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  issues    Issue[]
+
+  @@index([projectId])
+}
+
+// ----------------------------------------------------------------- issues
+
+enum IssueType {
+  epic
+  story
+  task
+  bug
+  subtask
+}
+
+enum Priority {
+  highest
+  high
+  medium
+  low
+  lowest
+}
+
+model Issue {
+  id          String    @id @default(cuid())
+  projectId   String
+  number      Int
+  title       String
+  description String    @default("")
+  type        IssueType @default(task)
+  priority    Priority  @default(medium)
+  statusId    String
+  assigneeId  String?
+  reporterId  String?
+  labels      String[]  @default([])
+  points      Float?
+  /// AAAA-MM-DD (data de calendário, sem fuso).
+  dueDate     String?
+  epicId      String?
+  parentId    String?
+  sprintId    String?
+  /// Ordem manual, compartilhada por quadro e backlog.
+  rank        Float
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  resolvedAt  DateTime?
+
+  project  Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  status   Column   @relation(fields: [statusId], references: [id])
+  assignee User?    @relation("IssueAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  reporter User?    @relation("IssueReporter", fields: [reporterId], references: [id], onDelete: SetNull)
+  epic     Issue?   @relation("EpicItems", fields: [epicId], references: [id], onDelete: SetNull)
+  items    Issue[]  @relation("EpicItems")
+  parent   Issue?   @relation("Subtasks", fields: [parentId], references: [id], onDelete: Cascade)
+  subtasks Issue[]  @relation("Subtasks")
+  sprint   Sprint?  @relation(fields: [sprintId], references: [id], onDelete: SetNull)
+
+  linksOut   IssueLink[] @relation("LinkSource")
+  linksIn    IssueLink[] @relation("LinkTarget")
+  comments    Comment[]
+  activities  Activity[]
+  attachments Attachment[]
+
+  @@unique([projectId, number])
+  @@index([projectId, rank])
+  @@index([sprintId])
+  @@index([epicId])
+  @@index([parentId])
+}
+
+enum LinkType {
+  blocks
+  relates
+  duplicates
+}
+
+model IssueLink {
+  id        String   @id @default(cuid())
+  sourceId  String
+  targetId  String
+  type      LinkType
+  createdAt DateTime @default(now())
+  source    Issue    @relation("LinkSource", fields: [sourceId], references: [id], onDelete: Cascade)
+  target    Issue    @relation("LinkTarget", fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceId, targetId, type])
+  @@index([targetId])
+}
+
+// ---------------------------------------------------------------- sprints
+
+enum SprintState {
+  future
+  active
+  closed
+}
+
+model Sprint {
+  id          String      @id @default(cuid())
+  projectId   String
+  name        String
+  goal        String      @default("")
+  state       SprintState @default(future)
+  startDate   String?
+  endDate     String?
+  completedAt DateTime?
+  /// { done, notDone, donePoints, notDonePoints } no fechamento.
+  report      Json?
+  createdAt   DateTime    @default(now())
+  project     Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  issues      Issue[]
+
+  @@index([projectId])
+}
+
+// ------------------------------------------------- comentários e histórico
+
+model Comment {
+  id         String    @id @default(cuid())
+  issueId    String
+  authorId   String?
+  /// Nome no momento do comentário: sobrevive à exclusão da conta.
+  authorName String
+  body       String
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime?
+  issue       Issue        @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  author      User?        @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  attachments Attachment[]
+
+  @@index([issueId])
+}
+
+model Activity {
+  id        String   @id @default(cuid())
+  issueId   String
+  at        DateTime @default(now())
+  actorId   String?
+  actorName String
+  field     String
+  /// Valor legível do momento, não o id.
+  from      String?
+  to        String?
+  issue     Issue    @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  actor     User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([issueId])
+}
+
+enum AttachmentStatus {
+  pending
+  ready
+}
+
+/// Ficha do arquivo. Os bytes ficam no bucket (chave `key`); o banco só descreve.
+model Attachment {
+  id          String           @id @default(cuid())
+  issueId     String
+  authorId    String?
+  /// Nome no momento do envio: sobrevive à exclusão da conta.
+  authorName  String
+  /// Nome que a pessoa escolheu (não vira caminho no bucket).
+  name        String
+  contentType String
+  size        Int
+  key         String           @unique
+  status      AttachmentStatus @default(pending)
+  commentId   String?
+  createdAt   DateTime         @default(now())
+  issue       Issue            @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  comment     Comment?         @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  author      User?            @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([issueId])
+  @@index([commentId])
+}
+
+// ------------------------------------------------------------- MCP / OAuth
+
+/// Cliente registrado dinamicamente (Cursor, Claude Code). Sem segredo em disco.
+model OauthClient {
+  id                      String   @id
+  name                    String
+  redirectUris            String[]
+  tokenEndpointAuthMethod String   @default("none")
+  createdAt               DateTime @default(now())
+
+  codes   OauthAuthorizationCode[]
+  access  OauthAccessToken[]
+  refresh OauthRefreshToken[]
+}
+
+/// Código de autorização de uso único, com PKCE S256. Só o hash fica no banco.
+model OauthAuthorizationCode {
+  id                  String   @id @default(cuid())
+  codeHash            String   @unique
+  clientId            String
+  userId              String
+  redirectUri         String
+  codeChallenge       String
+  resource            String?
+  scope               String
+  expiresAt           DateTime
+  createdAt           DateTime @default(now())
+  client              OauthClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  user                User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// Acesso curto (cerca de 1 h). O Bearer do /mcp é este token.
+model OauthAccessToken {
+  id         String    @id @default(cuid())
+  tokenHash  String    @unique
+  clientId   String
+  userId     String
+  refreshId  String?
+  resource   String?
+  scope      String
+  expiresAt  DateTime
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+  client     OauthClient        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refresh    OauthRefreshToken? @relation(fields: [refreshId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([refreshId])
+}
+
+/// Renovação (30 dias), trocada a cada uso. Encerrar na conta apaga esta linha.
+model OauthRefreshToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  clientId  String
+  userId    String
+  resource  String?
+  scope     String
+  expiresAt DateTime
+  createdAt DateTime  @default(now())
+  revokedAt DateTime?
+  client    OauthClient        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  access    OauthAccessToken[]
+
+  @@index([userId])
+}

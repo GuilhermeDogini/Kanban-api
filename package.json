@@ -1,0 +1,55 @@
+{
+  "name": "kanban-api",
+  "version": "3.0.0",
+  "private": true,
+  "description": "API do Kanban — NestJS + Prisma + PostgreSQL. A interface fica no projeto kanban-web.",
+  "bin": {
+    "kb": "cli.js"
+  },
+  "scripts": {
+    "dev": "nest start --watch",
+    "build": "prisma generate && nest build",
+    "start": "node dist/main.js",
+    "start:prod": "prisma migrate deploy && node dist/main.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node scripts/migrate-test-db.mjs && tsx --test --test-concurrency=1 test/*.test.ts",
+    "db:up": "docker compose up -d db",
+    "db:down": "docker compose stop db",
+    "migrate": "prisma migrate dev",
+    "migrate:deploy": "prisma migrate deploy",
+    "studio": "prisma studio",
+    "create-admin": "tsx scripts/create-admin.ts",
+    "import:legacy": "tsx scripts/import-legacy.ts",
+    "kb": "node cli.js"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1146.0",
+    "@aws-sdk/s3-request-presigner": "^3.1146.0",
+    "@nestjs/common": "^12.1.2",
+    "@nestjs/core": "^12.1.2",
+    "@nestjs/platform-express": "^12.1.2",
+    "@nestjs/throttler": "^6.7.1",
+    "@prisma/adapter-pg": "^7.10.0",
+    "@prisma/client": "^7.10.0",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^17.4.2",
+    "pg": "^8.23.1",
+    "prisma": "^7.10.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^12.0.8",
+    "@types/cookie-parser": "^1.4.10",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.4",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.15",
+    "typescript": "~5.9"
+  },
+  "engines": {
+    "node": ">=20.19"
+  }
+}

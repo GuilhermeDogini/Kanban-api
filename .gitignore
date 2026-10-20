@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.env
+src/generated/
+# Dados do quadro antigo (fonte da importação). Não versionar: contém dados de clientes.
+data/
+*.tmp
