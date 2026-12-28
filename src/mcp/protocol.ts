@@ -90,7 +90,7 @@ async function handleCall(req: JsonRpcRequest, callTool: CallTool): Promise<Json
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION },
       instructions:
-        'Kanban da conta autorizada. Use list_projects e list_issues para ver o quadro, create_project para abrir um projeto novo, create_issue e update_issue para gravar, add_comment para comentar, delete_issue para apagar. Só aparecem os projetos em que a pessoa é membro.',
+        'Kanban da conta autorizada. Use list_projects e list_issues para ver o quadro, create_project para abrir um projeto novo, update_project para mudar nome, descrição e colunas, create_issue e update_issue para gravar, add_comment para comentar, delete_issue para apagar. Só aparecem os projetos em que a pessoa é membro.',
     });
   }
 

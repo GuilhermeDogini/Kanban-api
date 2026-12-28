@@ -285,6 +285,49 @@ describe('oauth e ferramentas', () => {
     assert.match(again.content[0]?.text ?? '', /já existe/);
   });
 
+  test('update_project troca, renomeia e protege as colunas com cards', async () => {
+    const services = { state, issues, comments, projects };
+    const owner = await user('Ana', 'ana@teste.dev');
+    const other = await user('Beto', 'beto@teste.dev');
+    const project = await projects.create(owner, { name: 'Presentes', key: 'PRE' });
+    const names = async () => (await state.state(owner)).projects[0]?.columns.map((c) => c.name);
+
+    const people = ['Mavi', 'Ghost'].map((name) => ({ name, category: 'todo' }));
+    const swapped = await callTool(services, owner, 'update_project', { project: 'pre', columns: people });
+    assert.equal(swapped.isError, undefined);
+    assert.deepEqual(await names(), ['Mavi', 'Ghost']);
+
+    const issue = await issues.create(owner, { project: project.key, title: 'Caneca', status: 'Ghost' });
+    const blocked = await callTool(services, owner, 'update_project', { project: 'PRE', columns: [{ name: 'Mavi' }] });
+    assert.equal(blocked.isError, true);
+    assert.match(blocked.content[0]?.text ?? '', /Ghost/);
+    assert.deepEqual(await names(), ['Mavi', 'Ghost']);
+
+    const renamed = await callTool(services, owner, 'update_project', {
+      project: 'PRE',
+      columns: [{ name: 'Mari', from: 'Ghost' }, { name: 'Mavi' }],
+    });
+    assert.equal(renamed.isError, undefined);
+    const after = await state.state(owner);
+    const mari = after.projects[0]?.columns[0];
+    assert.equal(mari?.name, 'Mari');
+    assert.equal(mari?.category, 'todo');
+    assert.equal(after.issues.find((i) => i.key === issue.key)?.status, mari?.id);
+
+    const moved = await callTool(services, owner, 'update_project', {
+      project: 'PRE',
+      columns: [{ name: 'Mavi' }],
+      moveCards: true,
+    });
+    assert.equal(moved.isError, undefined);
+    const end = await state.state(owner);
+    assert.equal(end.issues[0]?.status, end.projects[0]?.columns[0]?.id);
+
+    const denied = await callTool(services, other, 'update_project', { project: 'PRE', name: 'Invadido' });
+    assert.equal(denied.isError, true);
+    assert.match(denied.content[0]?.text ?? '', /não encontrad/);
+  });
+
   test('quem não é membro recebe erro da ferramenta, sem vazar o projeto', async () => {
     const owner = await user('Ana', 'ana@teste.dev');
     const other = await user('Beto', 'beto@teste.dev');

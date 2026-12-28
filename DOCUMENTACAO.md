@@ -416,7 +416,7 @@ nome da conta dona do token.
   curto (1 h) com renovação (30 dias, trocada a cada uso). Código e tokens só como
   SHA-256. Redirect de volta em localhost/`127.0.0.1`, no callback HTTPS do Cursor
   (`www.cursor.com`) ou no esquema do aplicativo (`cursor://`, …).   PKCE S256 obrigatório. Ferramentas chamam os mesmos serviços da
-  API, inclusive criar projeto (quem cria vira admin). Quem não é membro continua recebendo 404. Origin de navegador estranho no `/mcp`
+  API, inclusive criar projeto (quem cria vira admin) e editar nome, descrição e colunas (só admin). Quem não é membro continua recebendo 404. Origin de navegador estranho no `/mcp`
   é recusado; pedido sem Origin (o aplicativo) passa. `/oauth/token` e `/oauth/register`
   aceitam o callback do Cursor (`http://localhost:8787`), porque a prova é o PKCE, não o cookie.
 

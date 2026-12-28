@@ -1,12 +1,13 @@
 import { HttpException } from '@nestjs/common';
 import type * as Api from '@kanban/contract';
 import type { AuthUser } from '../auth/auth.types';
-import { notFound } from '../common/errors';
+import { bad, notFound } from '../common/errors';
 import type { CommentsService } from '../domain/issues/comments.service';
 import type { IssuesService } from '../domain/issues/issues.service';
 import type { IssueInputDto } from '../domain/issues/issue.dto';
-import type { ProjectInputDto } from '../domain/projects/project.dto';
+import type { ColumnInputDto, ProjectInputDto } from '../domain/projects/project.dto';
 import type { ProjectsService } from '../domain/projects/projects.service';
+import { resolveColumn } from '../domain/rules';
 import type { StateService } from '../domain/state/state.service';
 
 export interface ToolResult {
@@ -52,6 +53,46 @@ export const MCP_TOOLS: ToolDefinition[] = [
       additionalProperties: false,
     },
     annotations: WRITE,
+  },
+  {
+    name: 'update_project',
+    description:
+      'Edita um projeto (só administrador): nome, descrição e colunas. columns é a lista COMPLETA de colunas, na ordem do quadro: a que já existe é reconhecida pelo nome, nome novo cria coluna, from renomeia mantendo os cards, e a que ficar fora da lista é removida. Coluna com cards só é removida com moveCards: true, que leva os cards para a primeira coluna "todo"; pedir confirmação antes. Campos omitidos não mudam.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string', description: 'Chave do projeto, ex.: PES' },
+        name: { type: 'string', description: 'Novo nome do projeto' },
+        description: { type: 'string' },
+        columns: {
+          type: 'array',
+          description: 'Lista completa de colunas, na ordem',
+          minItems: 1,
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: 'Nome da coluna' },
+              from: { type: 'string', description: 'Nome atual, para renomear a coluna' },
+              category: {
+                type: 'string',
+                enum: ['todo', 'doing', 'done'],
+                description: 'done conta como concluído. Omitido: mantém a atual, ou doing em coluna nova.',
+              },
+              wipLimit: {
+                type: ['integer', 'null'],
+                description: 'Limite de cards, 1 a 99; null tira o limite. Omitido: mantém o atual.',
+              },
+            },
+            required: ['name'],
+            additionalProperties: false,
+          },
+        },
+        moveCards: { type: 'boolean', description: 'Permite remover colunas que têm cards' },
+      },
+      required: ['project'],
+      additionalProperties: false,
+    },
+    annotations: DESTROY,
   },
   {
     name: 'list_issues',
@@ -173,6 +214,28 @@ function columnName(project: Api.Project, statusId: string): string {
   return project.columns.find((c) => c.id === statusId)?.name ?? statusId;
 }
 
+const sameName = (a: string, b: string): boolean =>
+  a.trim().localeCompare(b.trim(), 'pt-BR', { sensitivity: 'base' }) === 0;
+
+/** Troca os nomes de coluna por ids, para a API manter os cards das colunas que continuam. */
+function columnInputs(project: Api.Project, columns: unknown): ColumnInputDto[] {
+  if (!Array.isArray(columns)) throw bad('"columns" deve ser a lista completa de colunas, na ordem');
+  return columns.map((raw: unknown, i): ColumnInputDto => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw bad(`coluna ${i + 1} inválida`);
+    const col = raw as Record<string, unknown>;
+    const name = text(col.name)?.trim();
+    if (!name) throw bad(`a coluna ${i + 1} está sem nome`);
+    const current =
+      col.from === undefined ? project.columns.find((c) => sameName(c.name, name)) : resolveColumn(project.columns, col.from);
+    return {
+      id: current?.id ?? null,
+      name,
+      category: (col.category ?? current?.category ?? 'doing') as ColumnInputDto['category'],
+      wipLimit: (col.wipLimit === undefined ? (current?.wipLimit ?? null) : col.wipLimit) as ColumnInputDto['wipLimit'],
+    };
+  });
+}
+
 function compact(issue: Api.Issue, project: Api.Project) {
   return {
     key: issue.key,
@@ -224,6 +287,40 @@ export async function callTool(
           name: project.name,
           description: project.description,
           columns: project.columns.map((c) => ({ name: c.name, category: c.category })),
+        };
+      });
+    }
+    case 'update_project': {
+      const projectKey = required(args, 'project');
+      if (typeof projectKey !== 'string') return projectKey;
+      return run(async () => {
+        const state = await services.state.state(user);
+        const project = state.projects.find((p) => p.key.toUpperCase() === projectKey.toUpperCase());
+        if (!project) throw notFound(`projeto "${projectKey}" não encontrado`);
+        const input: ProjectInputDto = {};
+        const name = text(args.name);
+        const description = text(args.description);
+        if (name !== undefined) input.name = name;
+        if (description !== undefined) input.description = description;
+        if (args.columns !== undefined) {
+          const columns = columnInputs(project, args.columns);
+          const kept = new Set(columns.map((c) => c.id));
+          const removed = project.columns.filter((c) => !kept.has(c.id));
+          const withCards = removed.filter((c) => state.issues.some((i) => i.projectId === project.id && i.status === c.id));
+          if (withCards.length && args.moveCards !== true) {
+            throw bad(
+              `estas colunas têm cards e sairiam do quadro: ${withCards.map((c) => c.name).join(', ')}. Use from para renomear, ou moveCards: true para levar os cards à primeira coluna "todo"`,
+            );
+          }
+          input.columns = columns;
+        }
+        if (!Object.keys(input).length) throw bad('informe name, description ou columns');
+        const updated = await services.projects.update(user, project.id, input);
+        return {
+          key: updated.key,
+          name: updated.name,
+          description: updated.description,
+          columns: updated.columns.map((c) => ({ name: c.name, category: c.category })),
         };
       });
     }
